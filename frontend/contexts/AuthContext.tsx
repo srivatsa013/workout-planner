@@ -1,66 +1,74 @@
-// contexts/AuthContext.tsx
+// frontend/contexts/AuthContext.tsx
 "use client"
 
 import { createContext, useContext, useState, useEffect, ReactNode } from "react"
-
-interface User {
-  id: string
-  email: string
-  name: string
-  age?: number
-  weight?: number
-  height?: number
-  goal?: string
-  experience?: string
-}
+import { authApi, User } from "@/lib/api/auth"
+import { ApiError } from "@/lib/api/client"
 
 interface AuthContextType {
   user: User | null
-  login: (email: string, password: string) => Promise<boolean>
-  signup: (email: string, password: string, name: string) => Promise<boolean>
+  token: string | null
+  login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>
+  signup: (email: string, password: string, name: string) => Promise<{ success: boolean; error?: string }>
   logout: () => void
-  updateProfile: (updates: Partial<User>) => void
+  updateProfile: (updates: Partial<User>) => Promise<void>
   isAuthenticated: boolean
+  isLoading: boolean
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
+  const [token, setToken] = useState<string | null>(null)
   const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
 
   // Load user from localStorage on mount
   useEffect(() => {
+    const storedToken = localStorage.getItem("fitness_token")
     const storedUser = localStorage.getItem("fitness_user")
-    if (storedUser) {
+
+    if (storedToken && storedUser) {
+      setToken(storedToken)
       setUser(JSON.parse(storedUser))
       setIsAuthenticated(true)
+      
+      // Verify token with backend
+      authApi.getMe(storedToken).catch(() => {
+        console.log("Token expired or invalid, logging out")
+        localStorage.removeItem("fitness_token")
+        localStorage.removeItem("fitness_user")
+        setToken(null)
+        setUser(null)
+        setIsAuthenticated(false)
+      })
     }
+    setIsLoading(false)
   }, [])
 
-  const login = async (email: string, password: string): Promise<boolean> => {
+  const login = async (email: string, password: string) => {
     try {
-      // Get stored users
-      const usersJson = localStorage.getItem("fitness_users")
-      const users = usersJson ? JSON.parse(usersJson) : []
-
-      // Find user
-      const foundUser = users.find(
-        (u: any) => u.email === email && u.password === password
-      )
-
-      if (foundUser) {
-        const { password: _, ...userWithoutPassword } = foundUser
-        setUser(userWithoutPassword)
-        setIsAuthenticated(true)
-        localStorage.setItem("fitness_user", JSON.stringify(userWithoutPassword))
-        return true
-      }
-
-      return false
-    } catch (error) {
+      const response = await authApi.login(email, password)
+      
+      setUser(response.user)
+      setToken(response.token)
+      setIsAuthenticated(true)
+      
+      localStorage.setItem("fitness_token", response.token)
+      localStorage.setItem("fitness_user", JSON.stringify(response.user))
+      
+      return { success: true }
+    } catch (error: any) {
       console.error("Login error:", error)
-      return false
+      
+      // Handle ApiError
+      if (error instanceof ApiError) {
+        return { success: false, error: error.message }
+      }
+      
+      // Fallback for other errors
+      return { success: false, error: error.message || "Login failed" }
     }
   }
 
@@ -68,72 +76,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     email: string,
     password: string,
     name: string
-  ): Promise<boolean> => {
+  ) => {
     try {
-      // Get existing users
-      const usersJson = localStorage.getItem("fitness_users")
-      const users = usersJson ? JSON.parse(usersJson) : []
-
-      // Check if user already exists
-      if (users.some((u: any) => u.email === email)) {
-        return false
-      }
-
-      // Create new user
-      const newUser = {
-        id: `user_${Date.now()}`,
-        email,
-        password,
-        name,
-        age: 28,
-        weight: 165,
-        goal: "weight-loss",
-      }
-
-      users.push(newUser)
-      localStorage.setItem("fitness_users", JSON.stringify(users))
-
-      // Log in the new user
-      const { password: _, ...userWithoutPassword } = newUser
-      setUser(userWithoutPassword)
+      const response = await authApi.signup(email, password, name)
+      
+      setUser(response.user)
+      setToken(response.token)
       setIsAuthenticated(true)
-      localStorage.setItem("fitness_user", JSON.stringify(userWithoutPassword))
-
-      return true
-    } catch (error) {
+      
+      localStorage.setItem("fitness_token", response.token)
+      localStorage.setItem("fitness_user", JSON.stringify(response.user))
+      
+      return { success: true }
+    } catch (error: any) {
       console.error("Signup error:", error)
-      return false
+      
+      // Handle ApiError
+      if (error instanceof ApiError) {
+        return { success: false, error: error.message }
+      }
+      
+      // Fallback for other errors
+      return { success: false, error: error.message || "Signup failed" }
     }
   }
 
   const logout = () => {
     setUser(null)
+    setToken(null)
     setIsAuthenticated(false)
+    localStorage.removeItem("fitness_token")
     localStorage.removeItem("fitness_user")
   }
 
-  const updateProfile = (updates: Partial<User>) => {
-    if (user) {
-      const updatedUser = { ...user, ...updates }
-      setUser(updatedUser)
-      localStorage.setItem("fitness_user", JSON.stringify(updatedUser))
+  const updateProfile = async (updates: Partial<User>) => {
+    if (!token) return
 
-      // Update in users array
-      const usersJson = localStorage.getItem("fitness_users")
-      if (usersJson) {
-        const users = JSON.parse(usersJson)
-        const index = users.findIndex((u: any) => u.id === user.id)
-        if (index !== -1) {
-          users[index] = { ...users[index], ...updates }
-          localStorage.setItem("fitness_users", JSON.stringify(users))
-        }
-      }
+    try {
+      const response = await authApi.updateProfile(updates, token)
+      setUser(response.user)
+      localStorage.setItem("fitness_user", JSON.stringify(response.user))
+    } catch (error) {
+      console.error("Update profile error:", error)
+      throw error
     }
   }
 
   return (
     <AuthContext.Provider
-      value={{ user, login, signup, logout, updateProfile, isAuthenticated }}
+      value={{ user, token, login, signup, logout, updateProfile, isAuthenticated, isLoading }}
     >
       {children}
     </AuthContext.Provider>

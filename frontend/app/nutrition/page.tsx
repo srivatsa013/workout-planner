@@ -1,4 +1,4 @@
-// app/nutrition/page.tsx
+// frontend/app/nutrition/page.tsx
 "use client"
 
 import { useState, useEffect } from "react"
@@ -9,7 +9,7 @@ import { Progress } from "@/components/ui/progress"
 import { Navigation } from "@/components/navigation"
 import { Target, Clock, Utensils, Plus, RefreshCw, ArrowLeft, Zap, Loader2 } from "lucide-react"
 import { generateAIMealPlan, generateAIMealAlternatives, regenerateSingleMeal } from "@/lib/geminiService"
-import { useAuth } from "@/contexts/AuthContext"
+import { useNutrition } from "@/contexts/NutritionContext"
 
 interface MealItem {
   name: string
@@ -29,52 +29,42 @@ interface Meal {
 
 export default function NutritionPage() {
   const router = useRouter()
-  const { user } = useAuth()
+  const { mealPlan, saveMealPlan, calculateMacros, isLoading: contextLoading } = useNutrition()
   const [selectedDay, setSelectedDay] = useState("today")
-  const [mealPlan, setMealPlan] = useState<Meal[]>([])
+  const [localMealPlan, setLocalMealPlan] = useState<Meal[]>([])
   const [isGenerating, setIsGenerating] = useState(false)
   const [isRegenerating, setIsRegenerating] = useState<number | null>(null)
   const [alternatives, setAlternatives] = useState<any[]>([])
   const [isLoadingAlternatives, setIsLoadingAlternatives] = useState(false)
-  const [showAlternatives, setShowAlternatives] = useState(false)
 
-  const macroData = {
-    calories: { current: 1650, target: 2000, percentage: 83 },
-    protein: { current: 120, target: 150, percentage: 80 },
-    carbs: { current: 180, target: 220, percentage: 82 },
-    fats: { current: 55, target: 70, percentage: 79 },
+  const macroTargets = {
+    calories: 2000,
+    protein: 150,
+    carbs: 220,
+    fats: 70,
   }
 
-  // Load saved meal plan from localStorage
+  // Load meal plan from context
   useEffect(() => {
-    if (user) {
-      const savedPlan = localStorage.getItem(`meal_plan_${user.id}`)
-      if (savedPlan) {
-        setMealPlan(JSON.parse(savedPlan))
-      }
+    if (mealPlan && mealPlan.length > 0) {
+      setLocalMealPlan(mealPlan)
     }
-  }, [user])
-
-  // Save meal plan to localStorage whenever it changes
-  useEffect(() => {
-    if (user && mealPlan.length > 0) {
-      localStorage.setItem(`meal_plan_${user.id}`, JSON.stringify(mealPlan))
-    }
-  }, [mealPlan, user])
+  }, [mealPlan])
 
   const handleGenerateNewPlan = async () => {
     setIsGenerating(true)
     try {
       const response = await generateAIMealPlan({
-        calorieTarget: macroData.calories.target,
-        proteinTarget: macroData.protein.target,
-        carbTarget: macroData.carbs.target,
-        fatTarget: macroData.fats.target,
+        calorieTarget: macroTargets.calories,
+        proteinTarget: macroTargets.protein,
+        carbTarget: macroTargets.carbs,
+        fatTarget: macroTargets.fats,
         mealsPerDay: 4,
         dietType: "balanced",
       })
 
-      setMealPlan(response.meals)
+      setLocalMealPlan(response.meals)
+      await saveMealPlan(response.meals)
     } catch (error) {
       console.error("Error generating meal plan:", error)
       alert("Failed to generate meal plan. Please check your API key and try again.")
@@ -84,27 +74,28 @@ export default function NutritionPage() {
   }
 
   const handleAddFood = (mealIndex: number) => {
-    alert(`Add food to ${mealPlan[mealIndex].meal}... (Feature coming soon!)`)
+    alert(`Add food to ${localMealPlan[mealIndex].meal}... (Feature coming soon!)`)
   }
 
   const handleRegenerateMeal = async (mealIndex: number) => {
     setIsRegenerating(mealIndex)
     try {
-      const currentMeal = mealPlan[mealIndex]
+      const currentMeal = localMealPlan[mealIndex]
       const response = await regenerateSingleMeal(
         currentMeal.meal,
         currentMeal.calories,
         currentMeal.items.reduce((sum, item) => sum + item.protein, 0)
       )
 
-      const updatedMealPlan = [...mealPlan]
+      const updatedMealPlan = [...localMealPlan]
       updatedMealPlan[mealIndex] = {
         meal: response.meal,
         time: response.time,
         calories: response.calories,
         items: response.items,
       }
-      setMealPlan(updatedMealPlan)
+      setLocalMealPlan(updatedMealPlan)
+      await saveMealPlan(updatedMealPlan)
     } catch (error) {
       console.error("Error regenerating meal:", error)
       alert("Failed to regenerate meal. Please try again.")
@@ -120,13 +111,8 @@ export default function NutritionPage() {
 
   const handleGetMoreSuggestions = async () => {
     setIsLoadingAlternatives(true)
-    setShowAlternatives(true)
     try {
-      const response = await generateAIMealAlternatives(
-        "meal",
-        500,
-        30
-      )
+      const response = await generateAIMealAlternatives("meal", 500, 30)
       setAlternatives(response.alternatives)
     } catch (error) {
       console.error("Error loading alternatives:", error)
@@ -136,56 +122,38 @@ export default function NutritionPage() {
     }
   }
 
-  // Calculate current totals from meal plan
-  const calculateTotals = () => {
-    if (mealPlan.length === 0) return macroData
-
-    const totals = mealPlan.reduce(
-      (acc, meal) => {
-        const mealTotals = meal.items.reduce(
-          (mealAcc, item) => ({
-            calories: mealAcc.calories + item.calories,
-            protein: mealAcc.protein + item.protein,
-            carbs: mealAcc.carbs + item.carbs,
-            fats: mealAcc.fats + item.fats,
-          }),
-          { calories: 0, protein: 0, carbs: 0, fats: 0 }
-        )
-        return {
-          calories: acc.calories + mealTotals.calories,
-          protein: acc.protein + mealTotals.protein,
-          carbs: acc.carbs + mealTotals.carbs,
-          fats: acc.fats + mealTotals.fats,
-        }
-      },
-      { calories: 0, protein: 0, carbs: 0, fats: 0 }
-    )
-
-    return {
-      calories: {
-        current: Math.round(totals.calories),
-        target: macroData.calories.target,
-        percentage: Math.round((totals.calories / macroData.calories.target) * 100),
-      },
-      protein: {
-        current: Math.round(totals.protein),
-        target: macroData.protein.target,
-        percentage: Math.round((totals.protein / macroData.protein.target) * 100),
-      },
-      carbs: {
-        current: Math.round(totals.carbs),
-        target: macroData.carbs.target,
-        percentage: Math.round((totals.carbs / macroData.carbs.target) * 100),
-      },
-      fats: {
-        current: Math.round(totals.fats),
-        target: macroData.fats.target,
-        percentage: Math.round((totals.fats / macroData.fats.target) * 100),
-      },
-    }
+  // Calculate current macros
+  const currentMacros = calculateMacros()
+  const macroData = {
+    calories: {
+      current: currentMacros.calories,
+      target: macroTargets.calories,
+      percentage: Math.round((currentMacros.calories / macroTargets.calories) * 100),
+    },
+    protein: {
+      current: currentMacros.protein,
+      target: macroTargets.protein,
+      percentage: Math.round((currentMacros.protein / macroTargets.protein) * 100),
+    },
+    carbs: {
+      current: currentMacros.carbs,
+      target: macroTargets.carbs,
+      percentage: Math.round((currentMacros.carbs / macroTargets.carbs) * 100),
+    },
+    fats: {
+      current: currentMacros.fats,
+      target: macroTargets.fats,
+      percentage: Math.round((currentMacros.fats / macroTargets.fats) * 100),
+    },
   }
 
-  const currentMacros = calculateTotals()
+  if (contextLoading) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-background pb-20 md:pb-0">
@@ -232,51 +200,51 @@ export default function NutritionPage() {
                 <div className="flex justify-between items-center">
                   <span className="text-sm font-medium">Calories</span>
                   <span className="text-sm text-muted-foreground">
-                    {currentMacros.calories.current}/{currentMacros.calories.target}
+                    {macroData.calories.current}/{macroData.calories.target}
                   </span>
                 </div>
-                <Progress value={currentMacros.calories.percentage} className="h-3" />
-                <div className="text-xs text-muted-foreground">{currentMacros.calories.percentage}% of goal</div>
+                <Progress value={macroData.calories.percentage} className="h-3" />
+                <div className="text-xs text-muted-foreground">{macroData.calories.percentage}% of goal</div>
               </div>
 
               <div className="space-y-2">
                 <div className="flex justify-between items-center">
                   <span className="text-sm font-medium">Protein</span>
                   <span className="text-sm text-muted-foreground">
-                    {currentMacros.protein.current}g/{currentMacros.protein.target}g
+                    {macroData.protein.current}g/{macroData.protein.target}g
                   </span>
                 </div>
-                <Progress value={currentMacros.protein.percentage} className="h-3" />
-                <div className="text-xs text-muted-foreground">{currentMacros.protein.percentage}% of goal</div>
+                <Progress value={macroData.protein.percentage} className="h-3" />
+                <div className="text-xs text-muted-foreground">{macroData.protein.percentage}% of goal</div>
               </div>
 
               <div className="space-y-2">
                 <div className="flex justify-between items-center">
                   <span className="text-sm font-medium">Carbs</span>
                   <span className="text-sm text-muted-foreground">
-                    {currentMacros.carbs.current}g/{currentMacros.carbs.target}g
+                    {macroData.carbs.current}g/{macroData.carbs.target}g
                   </span>
                 </div>
-                <Progress value={currentMacros.carbs.percentage} className="h-3" />
-                <div className="text-xs text-muted-foreground">{currentMacros.carbs.percentage}% of goal</div>
+                <Progress value={macroData.carbs.percentage} className="h-3" />
+                <div className="text-xs text-muted-foreground">{macroData.carbs.percentage}% of goal</div>
               </div>
 
               <div className="space-y-2">
                 <div className="flex justify-between items-center">
                   <span className="text-sm font-medium">Fats</span>
                   <span className="text-sm text-muted-foreground">
-                    {currentMacros.fats.current}g/{currentMacros.fats.target}g
+                    {macroData.fats.current}g/{macroData.fats.target}g
                   </span>
                 </div>
-                <Progress value={currentMacros.fats.percentage} className="h-3" />
-                <div className="text-xs text-muted-foreground">{currentMacros.fats.percentage}% of goal</div>
+                <Progress value={macroData.fats.percentage} className="h-3" />
+                <div className="text-xs text-muted-foreground">{macroData.fats.percentage}% of goal</div>
               </div>
             </div>
           </CardContent>
         </Card>
 
         {/* Show message if no meal plan */}
-        {mealPlan.length === 0 && !isGenerating && (
+        {localMealPlan.length === 0 && !isGenerating && (
           <Card className="bg-gradient-to-r from-primary/10 to-accent/10 border-primary/20">
             <CardContent className="p-8 text-center">
               <div className="space-y-4">
@@ -299,7 +267,7 @@ export default function NutritionPage() {
         )}
 
         {/* Meal Plan */}
-        {mealPlan.length > 0 && (
+        {localMealPlan.length > 0 && (
           <div className="grid lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 space-y-4">
               <div className="flex items-center justify-between">
@@ -330,7 +298,7 @@ export default function NutritionPage() {
               </div>
 
               <div className="space-y-4">
-                {mealPlan.map((meal, index) => (
+                {localMealPlan.map((meal, index) => (
                   <Card key={index} className="hover:shadow-md transition-shadow">
                     <CardContent className="p-6">
                       <div className="flex items-center justify-between mb-4">
@@ -415,15 +383,15 @@ export default function NutritionPage() {
                 <CardContent className="space-y-4">
                   <div className="flex justify-between items-center">
                     <span className="text-sm">Total Calories</span>
-                    <span className="font-semibold">{currentMacros.calories.current}</span>
+                    <span className="font-semibold">{macroData.calories.current}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-sm">Meals Planned</span>
-                    <span className="font-semibold">{mealPlan.length}/{mealPlan.length}</span>
+                    <span className="font-semibold">{localMealPlan.length}/{localMealPlan.length}</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-sm">Protein Goal</span>
-                    <span className="font-semibold text-primary">{currentMacros.protein.percentage}%</span>
+                    <span className="font-semibold text-primary">{macroData.protein.percentage}%</span>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-sm">Water Intake</span>

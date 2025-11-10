@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { useAuth } from "@/contexts/AuthContext"
-import { Dumbbell, Mail, Lock, User } from "lucide-react"
+import { Dumbbell, Mail, Lock, User, AlertCircle } from "lucide-react"
 
 export default function AuthPage() {
   const router = useRouter()
@@ -19,29 +19,38 @@ export default function AuthPage() {
     name: "",
   })
   const [error, setError] = useState("")
+  const [isLoading, setIsLoading] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError("")
+    setIsLoading(true)
 
-    if (isLogin) {
-      const success = await login(formData.email, formData.password)
-      if (success) {
-        router.push("/dashboard")
+    try {
+      if (isLogin) {
+        const result = await login(formData.email, formData.password)
+        if (result.success) {
+          router.push("/dashboard")
+        } else {
+          setError(result.error || "Invalid email or password")
+        }
       } else {
-        setError("Invalid email or password")
+        if (!formData.name) {
+          setError("Please enter your name")
+          setIsLoading(false)
+          return
+        }
+        const result = await signup(formData.email, formData.password, formData.name)
+        if (result.success) {
+          router.push("/dashboard")
+        } else {
+          setError(result.error || "Signup failed")
+        }
       }
-    } else {
-      if (!formData.name) {
-        setError("Please enter your name")
-        return
-      }
-      const success = await signup(formData.email, formData.password, formData.name)
-      if (success) {
-        router.push("/dashboard")
-      } else {
-        setError("Email already exists")
-      }
+    } catch (err) {
+      setError("An unexpected error occurred")
+    } finally {
+      setIsLoading(false)
     }
   }
 
@@ -77,7 +86,7 @@ export default function AuthPage() {
                     onChange={(e) =>
                       setFormData({ ...formData, name: e.target.value })
                     }
-                    className="w-full pl-10 pr-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                    className="w-full pl-10 pr-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-background"
                     required={!isLogin}
                   />
                 </div>
@@ -96,7 +105,7 @@ export default function AuthPage() {
                   onChange={(e) =>
                     setFormData({ ...formData, email: e.target.value })
                   }
-                  className="w-full pl-10 pr-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                  className="w-full pl-10 pr-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-background"
                   required
                 />
               </div>
@@ -114,20 +123,26 @@ export default function AuthPage() {
                   onChange={(e) =>
                     setFormData({ ...formData, password: e.target.value })
                   }
-                  className="w-full pl-10 pr-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                  className="w-full pl-10 pr-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-background"
                   required
                 />
               </div>
             </div>
 
             {error && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-600 text-sm">
-                {error}
+              <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-lg flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 text-destructive flex-shrink-0 mt-0.5" />
+                <p className="text-sm text-destructive">{error}</p>
               </div>
             )}
 
-            <Button type="submit" className="w-full" size="lg">
-              {isLogin ? "Sign In" : "Create Account"}
+            <Button 
+              type="submit" 
+              className="w-full" 
+              size="lg"
+              disabled={isLoading}
+            >
+              {isLoading ? "Loading..." : (isLogin ? "Sign In" : "Create Account")}
             </Button>
           </form>
 
@@ -136,23 +151,16 @@ export default function AuthPage() {
               onClick={() => {
                 setIsLogin(!isLogin)
                 setError("")
+                setFormData({ email: "", password: "", name: "" })
               }}
               className="text-sm text-primary hover:underline"
+              type="button"
             >
               {isLogin
                 ? "Don't have an account? Sign up"
                 : "Already have an account? Sign in"}
             </button>
           </div>
-
-          {/* Demo credentials */}
-          {isLogin && (
-            <div className="mt-4 p-3 bg-muted/50 rounded-lg text-xs text-muted-foreground">
-              <p className="font-semibold mb-1">Demo Account:</p>
-              <p>Email: demo@fitness.com</p>
-              <p>Password: demo123</p>
-            </div>
-          )}
         </CardContent>
       </Card>
     </div>

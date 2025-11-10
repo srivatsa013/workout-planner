@@ -1,8 +1,9 @@
-// contexts/WorkoutContext.tsx
+// frontend/contexts/WorkoutContext.tsx
 "use client"
 
 import { createContext, useContext, useState, useEffect, ReactNode } from "react"
 import { useAuth } from "./AuthContext"
+import { workoutsApi } from "@/lib/api/workouts"
 
 export interface Exercise {
   name: string
@@ -46,34 +47,48 @@ interface WorkoutContextType {
     totalCalories: number
     totalDuration: number
   }
+  isLoading: boolean
 }
 
 const WorkoutContext = createContext<WorkoutContextType | undefined>(undefined)
 
 export function WorkoutProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuth()
+  const { user, token } = useAuth()
   const [currentWorkout, setCurrentWorkout] = useState<Workout | null>(null)
   const [workoutHistory, setWorkoutHistory] = useState<Workout[]>([])
   const [workoutPlan, setWorkoutPlan] = useState<WorkoutPlan | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
 
-  // Load data from localStorage
+  // Load data from backend
   useEffect(() => {
-    if (user) {
-      const historyKey = `workout_history_${user.id}`
-      const planKey = `workout_plan_${user.id}`
-      
-      const savedHistory = localStorage.getItem(historyKey)
-      const savedPlan = localStorage.getItem(planKey)
-      
-      if (savedHistory) {
-        setWorkoutHistory(JSON.parse(savedHistory))
-      }
-      
-      if (savedPlan) {
-        setWorkoutPlan(JSON.parse(savedPlan))
-      }
+    if (user && token) {
+      loadWorkoutData()
+    } else {
+      setIsLoading(false)
     }
-  }, [user])
+  }, [user, token])
+
+  const loadWorkoutData = async () => {
+    if (!token) return
+
+    try {
+      setIsLoading(true)
+      
+      // Load workout plan
+      const planResponse = await workoutsApi.getWorkoutPlan(token)
+      if (planResponse.plan) {
+        setWorkoutPlan(planResponse.plan)
+      }
+      
+      // Load workout history
+      const historyResponse = await workoutsApi.getWorkoutHistory(token)
+      setWorkoutHistory(historyResponse.history)
+    } catch (error) {
+      console.error("Error loading workout data:", error)
+    } finally {
+      setIsLoading(false)
+    }
+  }
 
   const startWorkout = (workout: Workout) => {
     setCurrentWorkout({
@@ -98,8 +113,8 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
     })
   }
 
-  const completeWorkout = () => {
-    if (!currentWorkout || !user) return
+  const completeWorkout = async () => {
+    if (!currentWorkout || !token) return
 
     const completedWorkout: Workout = {
       ...currentWorkout,
@@ -107,23 +122,37 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
       date: new Date().toISOString(),
     }
 
-    const updatedHistory = [...workoutHistory, completedWorkout]
-    setWorkoutHistory(updatedHistory)
-
-    // Save to localStorage
-    const historyKey = `workout_history_${user.id}`
-    localStorage.setItem(historyKey, JSON.stringify(updatedHistory))
-
-    setCurrentWorkout(null)
+    try {
+      // Save to backend
+      await workoutsApi.saveCompletedWorkout(completedWorkout, token)
+      
+      // Update local state
+      const updatedHistory = [...workoutHistory, completedWorkout]
+      setWorkoutHistory(updatedHistory)
+      setCurrentWorkout(null)
+    } catch (error) {
+      console.error("Error completing workout:", error)
+      // Still update local state as fallback
+      const updatedHistory = [...workoutHistory, completedWorkout]
+      setWorkoutHistory(updatedHistory)
+      setCurrentWorkout(null)
+    }
   }
 
-  const saveWorkoutPlan = (plan: WorkoutPlan) => {
-    if (!user) return
+  const saveWorkoutPlan = async (plan: WorkoutPlan) => {
+    if (!token) return
 
-    setWorkoutPlan(plan)
-    
-    const planKey = `workout_plan_${user.id}`
-    localStorage.setItem(planKey, JSON.stringify(plan))
+    try {
+      // Save to backend
+      await workoutsApi.saveWorkoutPlan(plan, token)
+      
+      // Update local state
+      setWorkoutPlan(plan)
+    } catch (error) {
+      console.error("Error saving workout plan:", error)
+      // Still update local state as fallback
+      setWorkoutPlan(plan)
+    }
   }
 
   const getWeeklyStats = () => {
@@ -152,6 +181,7 @@ export function WorkoutProvider({ children }: { children: ReactNode }) {
         completeWorkout,
         saveWorkoutPlan,
         getWeeklyStats,
+        isLoading,
       }}
     >
       {children}

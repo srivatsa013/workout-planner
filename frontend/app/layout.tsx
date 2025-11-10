@@ -1,10 +1,11 @@
-// app/layout.tsx
-import "./globals.css"
+// frontend/app/layout.tsx
 import type { Metadata } from "next"
 import { Inter } from "next/font/google"
+import "./globals.css"
 import { ThemeProvider } from "@/components/theme-provider"
 import { AuthProvider } from "@/contexts/AuthContext"
 import { WorkoutProvider } from "@/contexts/WorkoutContext"
+import { NutritionProvider } from "@/contexts/NutritionContext"
 
 const inter = Inter({ subsets: ["latin"] })
 
@@ -29,7 +30,9 @@ export default function RootLayout({
         >
           <AuthProvider>
             <WorkoutProvider>
-              {children}
+              <NutritionProvider>
+                {children}
+              </NutritionProvider>
             </WorkoutProvider>
           </AuthProvider>
         </ThemeProvider>
