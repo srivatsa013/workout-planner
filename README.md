@@ -1,4 +1,4 @@
-# 🏋️ Workout Planner
+# 🏋️ FitGen AI
 
 A full-stack fitness and nutrition planning application with AI-powered workout and meal generation. Built with Next.js, TypeScript, Supabase, and Google Gemini AI.
 
